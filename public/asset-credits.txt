@@ -1,0 +1,17 @@
+OurMemory 素材来源
+
+Cream Paper：Devin Holmes，Subtle Patterns。
+原始文件：https://github.com/atlemo/SubtlePatterns/blob/gh-pages/creampaper.png
+署名来源：https://www.transparenttextures.com/cream-paper.html
+许可：CC BY-SA 3.0，https://creativecommons.org/licenses/by-sa/3.0/
+随应用分发的 PNG 为原始文件。页面通过 CSS 叠加颜色。
+
+霞鹜文楷（LXGW WenKai）：霞鹜，网页字体由 CM Bill 分包。
+来源：https://github.com/lxgw/LxgwWenKai
+网页字体：https://github.com/CMBill/lxgw-wenkai-web
+许可：SIL Open Font License 1.1，见 lxgw-wenkai-license.txt。
+
+Allura：Robert Leuschke，网页字体来自 Fontsource。
+来源：https://github.com/googlefonts/allura
+网页字体：https://fontsource.org/fonts/allura
+许可：SIL Open Font License 1.1，见 allura-license.txt。

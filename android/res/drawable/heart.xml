@@ -1,0 +1,11 @@
+<!-- Heart icon adapted from Lucide, ISC License. See public/lucide-license.txt. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="32" android:viewportHeight="32">
+    <path android:fillColor="#FFF6F4" android:pathData="M0,0H32V32H0Z" />
+    <group android:translateX="4" android:translateY="4">
+        <path android:strokeColor="#8D3F57" android:strokeWidth="2"
+            android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M20.84,4.61a5.5,5.5 0,0 0,-7.78,0L12,5.67l-1.06,-1.06a5.5,5.5 0,0 0,-7.78,7.78l1.06,1.06L12,21.23l7.78,-7.78 1.06,-1.06a5.5,5.5 0,0 0,0,-7.78Z" />
+    </group>
+</vector>

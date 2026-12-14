@@ -1,0 +1,8 @@
+.git
+node_modules
+dist
+data
+.env
+ourmemory-root.crt
+android/build
+android/release

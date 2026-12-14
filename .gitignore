@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+ourmemory-root.crt
+android/build/
+android/release/
+data/
+test-results/
+playwright-report/

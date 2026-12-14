@@ -1,0 +1,52 @@
+.page.memo-page { max-width: 760px; margin-inline: auto; }
+.memo-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+.memo-heading h1 { margin: 0; }
+.memo-back { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; color: #784252; text-decoration: none; }
+.memo-back:hover { text-decoration: underline; }
+.memo-button { display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-height: 44px; padding: 8px 14px; border: 1px solid #e0c8ce; border-radius: 7px; background: #fffaf7; color: #492e37; text-decoration: none; }
+.memo-button:hover { background: #f7e8eb; }
+.memo-button-primary { background: #8d3f57; color: #fff; border-color: #8d3f57; }
+.memo-button-primary:hover { background: #733047; }
+.memo-button-danger { background: #a13247; border-color: #a13247; }
+.memo-button-danger:hover { background: #84263a; }
+.memo-button:disabled, .memo-icon-button:disabled { opacity: .6; cursor: default; }
+.memo-icon-button { display: inline-grid; place-items: center; flex: none; width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 6px; background: transparent; }
+.memo-icon-button:hover { background: #fff9f6b3; }
+.memo-danger { color: #a13247; }
+.memo-star { color: #795625; }
+.memo-star[aria-pressed="true"] svg { fill: #ffcf47; }
+.memo-list { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
+.memo-row { display: flex; align-items: center; padding: 4px 6px; background: var(--paper); border: 1px solid #e9d2d7; border-radius: 8px; }
+.memo-row[data-tone="later"] { background: #fff1f4cc; }
+.memo-row[data-tone="week"] { background: #fce6eccf; }
+.memo-row[data-tone="soon"] { background: #f7d5e0d6; }
+.memo-row[data-tone="today"] { background: #efbfd1e0; }
+.memo-row-link { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 44px; padding: 7px 9px; border-radius: 5px; text-decoration: none; }
+.memo-row-link:hover { background: #fffaf766; }
+.memo-row-title { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 650; }
+.memo-row-date { color: #684551; font-size: .875rem; white-space: nowrap; }
+.memo-row-link svg { flex: none; }
+.memo-page-footer { display: flex; justify-content: flex-end; margin-top: 14px; }
+.memo-paper { padding: clamp(16px, 4vw, 28px); background: var(--paper); border: 1px solid #e7d4d7; border-radius: 8px; }
+.memo-fields { display: grid; gap: 16px; min-width: 0; border: 0; margin: 0; padding: 0; }
+.memo-field { display: grid; gap: 5px; min-width: 0; font-size: .94rem; }
+.memo-fields-inline { display: flex; align-items: end; flex-wrap: wrap; gap: 12px 20px; }
+.memo-field input, .memo-field select, .memo-field textarea { min-width: 0; max-width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid #d5b8c0; border-radius: 5px; color: inherit; background: #fffdfb; font: inherit; }
+.memo-field textarea { min-height: 210px; resize: vertical; }
+.memo-editor-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.memo-status, .memo-trash-date { margin: 0; color: #79525f; font-size: .875rem; }
+.memo-error { margin-block: 12px; color: #a13247; overflow-wrap: anywhere; }
+.memo-error p { margin-block: 0 8px; }
+.memo-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.memo-trash-entry { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px; }
+.memo-trash-entry h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.memo-dialog-overlay { position: fixed; z-index: 20; inset: 0; background: #492e3766; }
+.memo-dialog { position: fixed; z-index: 21; inset: 0; margin: auto; width: min(440px, calc(100% - 32px)); height: fit-content; max-height: calc(100dvh - 32px); overflow: auto; padding: 22px; border-radius: 9px; background: #fffaf7; box-shadow: 0 5px 22px #492e3740; }
+.memo-dialog h2 { margin: 0; font-size: 1.18rem; overflow-wrap: anywhere; }
+.memo-dialog .memo-actions { justify-content: end; margin-top: 16px; }
+@media (max-width: 400px) {
+  .memo-row-link { column-gap: 6px; padding-inline: 4px; }
+  .memo-row-date { font-size: .8rem; }
+  .memo-row-link svg { width: 15px; }
+}
+

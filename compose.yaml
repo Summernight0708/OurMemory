@@ -1,0 +1,39 @@
+services:
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      ourmemory:
+        condition: service_healthy
+    environment:
+      OURMEMORY_VPN_IP: ${OURMEMORY_VPN_IP:?Set the EasyTier virtual IPv4 address in .env}
+    ports:
+      - "${OURMEMORY_VPN_IP}:443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ourmemory-certificates:/data
+  ourmemory:
+    build: .
+    restart: unless-stopped
+    environment:
+      OURMEMORY_VPN_IP: ${OURMEMORY_VPN_IP}
+      OURMEMORY_USER_A: ${OURMEMORY_USER_A:?Set the name for account A in .env}
+      OURMEMORY_USER_B: ${OURMEMORY_USER_B:?Set the name for account B in .env}
+      OURMEMORY_PASSWORD_HASH_A: ${OURMEMORY_PASSWORD_HASH_A:?Generate the password hash for account A}
+      OURMEMORY_PASSWORD_HASH_B: ${OURMEMORY_PASSWORD_HASH_B:?Generate the password hash for account B}
+      ANDROID_APK_PATH: /releases/OurMemory.apk
+    ports:
+      - "127.0.0.1:4174:4174"
+    volumes:
+      - ourmemory-data:/data
+      - ./android/release:/releases:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4173/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    init: true
+
+volumes:
+  ourmemory-data:
+  ourmemory-certificates:
