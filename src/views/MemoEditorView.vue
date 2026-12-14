@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { ChevronLeft, Star, Trash2 } from '@lucide/vue'
+import { CalendarDays, ChevronLeft, Star, Trash2, UserRound, UsersRound } from '@lucide/vue'
+import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { api, json } from '../api'
-import { today } from '../dates'
 import type { Draft, Memo, MemoInput } from '../types'
 import MemoDialog from '../memos/MemoDialog.vue'
 import { errorMessage, hasConflict, memoInput } from '../memos/memos'
@@ -22,19 +22,14 @@ const loadError = ref('')
 const saveError = ref('')
 const conflict = ref(false)
 const busy = ref(false)
+const controlsDisabled = computed(() => loading.value || Boolean(loadError.value) || busy.value || conflict.value)
+const isPrivate = computed(() => form.value.visibility === 'private')
 const dialog = ref(false)
 const dialogError = ref('')
 const titleInput = ref<HTMLInputElement | null>(null)
 const deleteButton = ref<HTMLButtonElement | null>(null)
-const minDate = ref(today())
 const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(saved.value))
-const overdue = computed(() => Boolean(form.value.dueDate && form.value.dueDate < minDate.value))
 const saving = ref(false)
-const status = computed(() => {
-  if (saving.value) return '正在保存…'
-  if (dirty.value) return isNew.value ? '草稿待保存' : '更改待保存'
-  return isNew.value ? (version.value ? '草稿已保存，仅自己可见' : '') : '已保存'
-})
 let timer: number | undefined
 let inFlight: Promise<'saved' | 'archived' | 'failed'> | undefined
 
@@ -49,7 +44,6 @@ async function load() {
   loadError.value = ''
   saveError.value = ''
   conflict.value = false
-  minDate.value = today()
   try {
     const record = await fetchRecord()
     saved.value = memoInput(record.data)
@@ -110,7 +104,6 @@ async function save(): Promise<boolean> {
   while (inFlight) await inFlight
   if (!dirty.value) return true
   if (busy.value || dialog.value || conflict.value || saveError.value) return false
-  minDate.value = today()
   if (!isNew.value && !form.value.title.trim()) return false
   inFlight = write(memoInput(form.value))
   const result = await inFlight
@@ -155,7 +148,6 @@ async function resolveConflict(keepLocal: boolean) {
 }
 
 async function create() {
-  minDate.value = today()
   if (!isNew.value || busy.value || conflict.value || !form.value.title.trim()) return
   busy.value = true
   cancelTimer()
@@ -246,13 +238,40 @@ onUnmounted(() => {
 <template>
   <main class="page memo-page" aria-labelledby="memo-editor-heading">
     <RouterLink to="/memos" class="memo-back"><ChevronLeft :size="18" aria-hidden="true" />备忘录</RouterLink>
-    <div class="memo-heading">
+    <div class="memo-heading memo-editor-heading">
       <h1 id="memo-editor-heading">{{ isNew ? '新增备忘录' : '编辑备忘录' }}</h1>
-      <button ref="deleteButton" class="memo-icon-button memo-danger" type="button"
-        :aria-label="isNew ? '清空草稿' : '移入回收站'" :title="isNew ? '清空草稿' : '移入回收站'"
-        :disabled="loading || Boolean(loadError) || busy || conflict || (isNew && !dirty && !version)" @click="showDelete">
-        <Trash2 :size="21" aria-hidden="true" />
-      </button>
+      <div class="memo-editor-tools">
+        <PopoverRoot>
+          <PopoverTrigger class="memo-icon-button memo-state-icon" :class="{ 'memo-date-set': form.dueDate }"
+            :aria-label="form.dueDate ? '截止日期 ' + form.dueDate : '截止日期'"
+            :title="form.dueDate ? '截止日期 ' + form.dueDate : '设置截止日期'" :disabled="controlsDisabled">
+            <CalendarDays :size="20" aria-hidden="true" />
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent class="memo-date-popover" side="left" align="center" :side-offset="6" :avoid-collisions="false">
+              <input class="memo-date-input" aria-label="截止日期（选填）" :value="form.dueDate ?? ''"
+                type="date" :disabled="controlsDisabled"
+                @input="event => { form.dueDate = (event.target as HTMLInputElement).value || null }" />
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
+        <button type="button" class="memo-icon-button memo-state-icon" :class="{ 'memo-tool-active': isPrivate }"
+          aria-label="仅自己可见" :aria-pressed="isPrivate" :disabled="controlsDisabled"
+          :title="isPrivate ? '仅自己可见，点击切换为双方可见' : '双方可见，点击切换为仅自己可见'"
+          @click="form.visibility = isPrivate ? 'shared' : 'private'">
+          <UserRound v-if="isPrivate" :size="20" aria-hidden="true" />
+          <UsersRound v-else :size="20" aria-hidden="true" />
+        </button>
+        <button type="button" class="memo-icon-button memo-star" aria-label="收藏" title="收藏"
+          :disabled="controlsDisabled" :aria-pressed="form.starred" @click="form.starred = !form.starred">
+          <Star :size="21" aria-hidden="true" />
+        </button>
+        <button ref="deleteButton" class="memo-icon-button memo-danger" type="button"
+          :aria-label="isNew ? '清空草稿' : '移入回收站'" :title="isNew ? '清空草稿' : '移入回收站'"
+          :disabled="controlsDisabled || (isNew && !dirty && !version)" @click="showDelete">
+          <Trash2 :size="21" aria-hidden="true" />
+        </button>
+      </div>
     </div>
     <div v-if="loadError" class="empty" role="alert">
       <p class="memo-error">{{ loadError }}</p>
@@ -269,27 +288,8 @@ onUnmounted(() => {
           正文（选填）
           <textarea v-model="form.body" rows="7" maxlength="50000" />
         </label>
-        <div class="memo-fields-inline">
-          <label class="memo-field">
-            截止日期（选填）
-            <input :value="form.dueDate ?? ''" type="date"
-              @input="event => { minDate = today(); form.dueDate = (event.target as HTMLInputElement).value || null }" />
-          </label>
-          <label class="memo-field">
-            可见范围
-            <select v-model="form.visibility">
-              <option value="shared">双方可见</option>
-              <option value="private">仅自己可见</option>
-            </select>
-          </label>
-          <button type="button" class="memo-icon-button memo-star" aria-label="星标" title="星标"
-            :aria-pressed="form.starred" @click="form.starred = !form.starred">
-            <Star :size="21" aria-hidden="true" />
-          </button>
-        </div>
       </fieldset>
       <p v-if="!isNew && dirty && !form.title.trim()" class="memo-error" role="status">填写标题后即可保存。</p>
-      <p v-if="overdue" class="memo-status" role="status">{{ isNew ? '创建后' : '保存后' }}会按此日期处理到期，备忘录将移入回收站。</p>
       <div v-if="saveError" class="memo-error" role="alert">
         <p>{{ saveError }}</p>
         <div v-if="conflict" class="memo-actions">
@@ -298,9 +298,8 @@ onUnmounted(() => {
         </div>
         <button v-else-if="dirty" type="button" class="memo-button" :disabled="busy || saving" @click="retry">重试保存</button>
       </div>
-      <div class="memo-editor-footer">
-        <p class="memo-status" role="status">{{ status }}</p>
-        <button v-if="isNew" type="submit" class="memo-button memo-button-primary"
+      <div v-if="isNew" class="memo-editor-footer">
+        <button type="submit" class="memo-button memo-button-primary"
           :disabled="busy || conflict || !form.title.trim()">创建</button>
       </div>
     </form>
@@ -312,4 +311,20 @@ onUnmounted(() => {
     </MemoDialog>
   </main>
 </template>
+
+<style scoped>
+.memo-editor-heading h1 { font-size: clamp(1.25rem, 6vw, 2.25rem); }
+.memo-editor-tools { display: flex; align-items: center; margin-inline-start: auto; }
+.memo-state-icon:hover { background: transparent; }
+.memo-tool-active { color: #8d3f57; }
+.memo-date-set { color: #a13254; }
+.memo-date-popover {
+  z-index: 10; width: min(176px, calc(100vw - 202px));
+  box-shadow: 0 3px 12px #492e3726; border-radius: 6px;
+}
+.memo-date-input {
+  display: block; width: 100%; min-width: 0; min-height: 44px; padding: 6px;
+  border: 1px solid #d5b8c0; border-radius: 6px; color: inherit; background: #fffdfb; font: inherit;
+}
+</style>
 

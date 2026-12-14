@@ -24,7 +24,6 @@ const back = computed(() => editing
 const options = ref<Tag[]>([])
 const version = ref(0)
 const ready = ref(false)
-const saving = ref(false)
 const mutatingTags = ref(false)
 const submitting = ref(false)
 const uploading = ref(false)
@@ -136,7 +135,6 @@ async function save(): Promise<boolean> {
     error.value = '请填写标题和发生日期。'
     return false
   }
-  saving.value = true
   error.value = ''
   const data = JSON.parse(serialized) as MemoryInput
   const work = (async () => {
@@ -157,7 +155,6 @@ async function save(): Promise<boolean> {
   const result = await work
   if (pendingRequest === work) {
     pendingRequest = undefined
-    saving.value = false
   }
   return result
 }
@@ -415,7 +412,6 @@ onBeforeUnmount(() => {
         </section>
       </fieldset>
       <footer class="editor-footer">
-        <span class="memory-muted" role="status">{{ saving ? '正在保存…' : error ? '' : (editing ? '修改自动保存' : version ? '草稿已保存' : '草稿自动保存') }}</span>
         <button v-if="!editing" type="submit" class="button memory-submit" :disabled="submitting || uploading || mutatingTags || conflict">
           {{ submitting ? '正在提交…' : '创建回忆' }}
         </button>
@@ -537,7 +533,7 @@ onBeforeUnmount(() => {
 .upload-label { position: relative; cursor: pointer; margin-left: -7px; }
 .upload-label:focus-within { outline: 2px solid #9e4661; outline-offset: 2px; }
 .upload-label input { position: absolute; width: 100%; height: 100%; opacity: 0; inset: 0; cursor: pointer; }
-.editor-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 18px; }
+.editor-footer { display: flex; justify-content: flex-end; margin-top: 18px; }
 .memory-submit:disabled { opacity: .65; }
 </style>
 
