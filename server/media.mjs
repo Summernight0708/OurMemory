@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import sharp from 'sharp'
 import { checkVersion, date, fail, text } from './validation.mjs'
+import { processVideo, videoLimit, videoRange } from './video.mjs'
 
 export const uploadLimit = 25 * 1024 ** 2
 const pixelLimit = 64_000_000
@@ -70,16 +71,40 @@ export function registerMedia(route, store, now) {
     run('INSERT INTO photos VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, body, photo.thumb, photo.preview, photo.mime, photo.width, photo.height, user, now().toISOString())
     return { id, width: photo.width, height: photo.height }
   }, { bodyLimit: uploadLimit })
-  route('GET', '/api/photos/:id/:variant', ({ params }, user, reply) => {
+  route('POST', '/api/videos', ({ body: video }, user) => {
+    const id = randomUUID()
+    run('INSERT INTO photos VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      id, video.bytes, video.thumb, null, 'video/mp4', video.width, video.height, user, now().toISOString())
+    return { id, width: video.width, height: video.height, kind: 'video' }
+  }, {
+    bodyLimit: videoLimit,
+    preHandler: async (request) => { request.body = await processVideo(request.body) },
+  })
+  route('GET', '/api/photos/:id/:variant', ({ params, headers, method }, user, reply) => {
     const access = `FROM photos LEFT JOIN memory_photos ON photos.id = photo_id LEFT JOIN memories ON memories.id = memory_id
       WHERE photos.id = ? AND (EXISTS (SELECT 1 FROM settings WHERE cover_id = photos.id)
         OR (memory_id IS NULL AND photos.owner = ?) OR memories.visibility = 'shared' OR memories.owner = ?)`
     if (params.variant === 'meta') {
-      const photo = one(`SELECT photos.id, width, height ${access}`, params.id, user, user)
+      const photo = one(`SELECT photos.id, width, height, mime ${access}`, params.id, user, user)
       if (!photo) fail(404, '找不到照片。')
-      return photo
+      const { mime, ...metadata } = photo
+      return mime === 'video/mp4' ? { ...metadata, kind: 'video' } : metadata
     }
-    const variants = { original: ['original', 'mime'], thumb: ['thumb', "'image/webp'"], view: ['COALESCE(preview, original)', "CASE WHEN preview IS NULL THEN mime ELSE 'image/webp' END"] }
+    if (params.variant === 'stream') {
+      const video = one(`SELECT length(original) AS size ${access} AND mime = 'video/mp4'`, params.id, user, user)
+      if (!video) fail(404, '找不到视频。')
+      const range = videoRange(headers.range, video.size)
+      reply.header('Accept-Ranges', 'bytes').type('video/mp4')
+      if (range === false) return reply.code(416).header('Content-Range', 'bytes */' + video.size).send()
+      const start = range?.start ?? 0
+      const length = range ? range.end - start + 1 : video.size
+      if (range) reply.code(206).header('Content-Range', `bytes ${start}-${range.end}/${video.size}`)
+      reply.header('Content-Length', length)
+      if (method === 'HEAD') return reply.send()
+      const data = one('SELECT substr(original, ?, ?) AS bytes FROM photos WHERE id = ?', start + 1, length, params.id)
+      return reply.send(Buffer.from(data.bytes))
+    }
+    const variants = { original: ['original', 'mime'], thumb: ['thumb', "'image/webp'"], view: ["CASE WHEN mime = 'video/mp4' THEN thumb ELSE COALESCE(preview, original) END", "CASE WHEN preview IS NULL AND mime != 'video/mp4' THEN mime ELSE 'image/webp' END"] }
     if (!Object.hasOwn(variants, params.variant)) fail(404, '找不到照片。')
     const [content, type] = variants[params.variant]
     const result = one(`SELECT ${content} AS bytes, ${type} AS content_type ${access}`, params.id, user, user)
@@ -98,7 +123,7 @@ export function registerMedia(route, store, now) {
     const startDate = date(body.startDate, true)
     const message = text(body.message, 280).trim()
     const coverId = body.coverId === null ? null : text(body.coverId, 64, true)
-    if (coverId && coverId !== current.coverId && !one(`SELECT id FROM photos WHERE id = ? AND owner = ?
+    if (coverId && coverId !== current.coverId && !one(`SELECT id FROM photos WHERE id = ? AND owner = ? AND mime LIKE 'image/%'
       AND NOT EXISTS (SELECT 1 FROM memory_photos WHERE photo_id = ?) AND NOT EXISTS
       (SELECT 1 FROM drafts, json_each(payload, '$.photoIds') WHERE kind = 'memory' AND value = photos.id)`, coverId, user, coverId)) {
       fail(400, '请选择专门上传的封面照片。')

@@ -46,7 +46,6 @@ onBeforeUnmount(() => observer?.disconnect())
 .masonry.measured { row-gap: 0; grid-auto-rows: 1px; grid-auto-flow: row dense; }
 .measured > .masonry-cell { grid-row-end: span var(--masonry-span); }
 @media (max-width: 870px) { .masonry { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 560px) { .masonry:not(.photos) { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 340px) { .masonry.photos { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { .masonry { column-gap: 10px; } }
 </style>
 

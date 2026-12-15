@@ -12,14 +12,15 @@ import yauzl from 'yauzl'
 import yazl from 'yazl'
 import { today, validDate } from './dates.mjs'
 import { fail, memoInput, memoryInput } from './validation.mjs'
+import { schemaVersion, unreadTables } from './store.mjs'
 
 const databaseFile = 'our-memory.sqlite'
 const manifestFile = 'manifest.json'
 const readmeFile = 'README.txt'
 const format = 'OurMemory'
 const formatVersion = 1
-const schemaVersion = 1
 const maxPhotoBytes = 64 * 1024 ** 2
+const maxVideoBytes = 100 * 1024 ** 2
 const maxManifestBytes = 8 * 1024 ** 2
 const maxDatabaseBytes = 12 * 1024 ** 3
 const maxArchiveBytes = 24 * 1024 ** 3
@@ -45,10 +46,10 @@ async function hashFile(path) {
   return digest.digest('hex')
 }
 
-function schemaSignature(db) {
+function schemaSignature(db, excludedTables = []) {
   return JSON.stringify(db.prepare(
     "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type, name",
-  ).all())
+  ).all().filter(entry => !excludedTables.includes(entry.tbl_name)))
 }
 
 function databaseSummary(db) {
@@ -60,9 +61,9 @@ function* photos(db) {
   const invalid = db.prepare(
     'SELECT 1 FROM photos WHERE id IS NULL OR typeof(original) != \'blob\' OR typeof(thumb) != \'blob\' ' +
     'OR (preview IS NOT NULL AND typeof(preview) != \'blob\') ' +
-    'OR length(original) NOT BETWEEN 1 AND ? OR length(thumb) NOT BETWEEN 1 AND ? ' +
+    "OR length(original) NOT BETWEEN 1 AND CASE WHEN mime = 'video/mp4' THEN ? ELSE ? END OR length(thumb) NOT BETWEEN 1 AND ? " +
     'OR (preview IS NOT NULL AND length(preview) NOT BETWEEN 1 AND ?) LIMIT 1',
-  ).get(maxPhotoBytes, maxPhotoBytes, maxPhotoBytes)
+  ).get(maxVideoBytes, maxPhotoBytes, maxPhotoBytes, maxPhotoBytes)
   if (invalid) throw new Error('Invalid photo data')
   for (const row of db.prepare('SELECT id, original, thumb, preview FROM photos ORDER BY id').iterate()) {
     for (const variant of ['original', 'thumb', 'preview']) {
@@ -140,7 +141,7 @@ function validateEntry(entry, found) {
   if ((!fullFile && !photoFile.test(name)) || found.has(name) || ![0, 8].includes(fileType) ||
       entry.isEncrypted() || ![0, 8].includes(entry.compressionMethod)) throw new Error('Invalid ZIP entry')
   const limit = name === databaseFile ? maxDatabaseBytes : name === manifestFile ? maxManifestBytes :
-    name === readmeFile ? 64 * 1024 : maxPhotoBytes
+    name === readmeFile ? 64 * 1024 : name.endsWith('/original') ? maxVideoBytes : maxPhotoBytes
   if (entry.uncompressedSize < 1 || entry.uncompressedSize > limit) throw new Error('Invalid ZIP entry size')
 }
 
@@ -186,7 +187,7 @@ async function inspectArchive(zipPath, dbPath) {
   }
 
   if (!manifest || manifest.format !== format || manifest.version !== formatVersion ||
-      manifest.schemaVersion !== schemaVersion || !validDate(manifest.date) ||
+      ![1, schemaVersion].includes(manifest.schemaVersion) || !validDate(manifest.date) ||
       !Array.isArray(manifest.files) || !found.has(databaseFile) || !found.has(readmeFile)) {
     throw new Error('Invalid backup manifest')
   }
@@ -202,12 +203,12 @@ async function inspectArchive(zipPath, dbPath) {
   return { manifest, found }
 }
 
-function inspectDatabase(dbPath, expectedSchema, manifest, found) {
+function inspectDatabase(dbPath, expectedSchemas, manifest, found) {
   const db = new DatabaseSync(dbPath, { readOnly: true })
   try {
     db.exec('PRAGMA trusted_schema = OFF')
-    if (db.prepare('PRAGMA user_version').get().user_version !== schemaVersion ||
-        schemaSignature(db) !== expectedSchema ||
+    if (db.prepare('PRAGMA user_version').get().user_version !== manifest.schemaVersion ||
+        schemaSignature(db) !== expectedSchemas[manifest.schemaVersion] ||
         db.prepare('PRAGMA integrity_check(1)').get().integrity_check !== 'ok' ||
         db.prepare('PRAGMA foreign_key_check').get()) throw new Error('Invalid SQLite database')
 
@@ -251,7 +252,10 @@ export function createBackupApp({ dataDir, store, adminOrigin, settingsOrigin, b
   const origin = new URL(adminOrigin)
   const parentOrigin = settingsOrigin ? new URL(settingsOrigin).origin : ''
   const app = Fastify({ requestTimeout: pendingLifetime })
-  const expectedSchema = schemaSignature(store.db)
+  const expectedSchemas = {
+    1: schemaSignature(store.db, unreadTables),
+    [schemaVersion]: schemaSignature(store.db),
+  }
   const page = readFileSync(new URL('./backup.html', import.meta.url), 'utf8')
   let active = false
   let downloadActive = false
@@ -340,7 +344,7 @@ export function createBackupApp({ dataDir, store, adminOrigin, settingsOrigin, b
       const database = join(directory, databaseFile)
       await pipeline(request.body, archiveByteLimit(), createWriteStream(zip, { mode: 0o600 }))
       const { manifest, found } = await inspectArchive(zip, database)
-      const summary = inspectDatabase(database, expectedSchema, manifest, found)
+      const summary = inspectDatabase(database, expectedSchemas, manifest, found)
       await rm(zip)
       await clearPending()
       const token = randomUUID()

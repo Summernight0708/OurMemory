@@ -13,7 +13,8 @@ body { margin: 0; }
 #app::before {
   content: "";
   position: fixed;
-  inset: 0;
+  inset: var(--wallpaper-top, 0px) 0 auto;
+  height: var(--wallpaper-height, 100lvh);
   z-index: -1;
   pointer-events: none;
   background: url('./assets/cream-paper.png') center / cover no-repeat;
@@ -62,6 +63,23 @@ a.day:hover { background: #f2dce3e6; transform: translateY(-2px); }
 a.day:active, button:active, .button:active { transform: scale(.97); }
 a.day, button, .button { transition: transform 160ms ease, background-color 160ms ease; }
 .empty { padding: 24px; background: var(--paper); border: 1px solid #e7d4d7; border-radius: 8px; }
+.profile-card-surface {
+  background-color: #fffaf7;
+  background-image: linear-gradient(145deg, #fffdfa 18%, #fff5f7 100%);
+  border: 1px solid #e4c8cf;
+  border-radius: 10px;
+}
+.profile-popover {
+  z-index: 15; width: min(280px, calc(100vw - 24px)); padding: 16px;
+  box-shadow: 0 5px 20px #492e3726; transform-origin: var(--reka-popover-content-transform-origin);
+}
+.profile-popover p { margin: 10px 0 0; font-size: .875rem; }
+.profile-popover[data-state="open"] { animation: profile-popover-in 160ms ease-out; }
+.profile-popover[data-state="closed"] { animation: profile-popover-in 120ms ease-in reverse; }
+@keyframes profile-popover-in {
+  from { opacity: 0; scale: .96; translate: 0 -4px; }
+  to { opacity: 1; scale: 1; translate: 0 0; }
+}
 .cover { min-height: 100svh; display: grid; align-content: start; justify-items: center; padding: clamp(56px, 11svh, 110px) 24px 40px; }
 .cover h1 { font-family: Georgia, serif; font-size: clamp(2.4rem, 8vw, 4.5rem); }
 .cover-settings { position: absolute; top: 18px; right: 20px; text-decoration: none; text-align: center; }
@@ -92,3 +110,7 @@ nav a.section-active { color: #903650; border-bottom-color: #bb7389; }
 .skip-link:focus { transform: translateY(0); }
 textarea, input, select { font: inherit; }
 button:disabled { opacity: .56; cursor: default; }
+.unread-dot {
+  position: absolute; z-index: 1; inset: 6px 6px auto auto; width: 10px; height: 10px;
+  border: 1px solid #fff; border-radius: 50%; background: #d3344b; pointer-events: none;
+}

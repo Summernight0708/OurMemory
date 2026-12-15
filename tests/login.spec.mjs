@@ -5,6 +5,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAuthentication, hashPassword } from '../server/auth.mjs'
+import { today } from '../server/dates.mjs'
 import { startDev } from '../server/dev.mjs'
 
 test('login returns to the requested page and logout protects it again', async ({ page }) => {
@@ -41,18 +42,75 @@ test('login returns to the requested page and logout protects it again', async (
     ])
     expect(download.suggestedFilename()).toBe('OurMemory.apk')
     expect(await readFile(await download.path())).toEqual(contents)
-    await page.getByRole('button', { name: '修改用户名' }).click()
-    await page.getByLabel('新用户名').fill('renamed')
+    const partner = await fetch(origin + '/api/auth/login', {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'second', password: 'Other test password' }),
+    })
+    expect(partner.ok).toBeTruthy()
+    const partnerHeaders = {
+      Origin: origin, 'Content-Type': 'application/json', Cookie: partner.headers.get('set-cookie').split(';')[0],
+    }
+    for (const [kind, fields] of [
+      ['memories', { date: today(), tagIds: [], photoIds: [] }],
+      ['memos', { dueDate: null, starred: false }],
+    ]) {
+      const title = kind === 'memories' ? '对方的回忆' : '对方的备忘录'
+      const created = await fetch(origin + '/api/' + kind, {
+        method: 'POST', headers: partnerHeaders,
+        body: JSON.stringify({ ...fields, title, body: '', version: 0, visibility: 'shared' }),
+      })
+      expect(created.ok).toBeTruthy()
+      await page.goto(origin + '/' + kind)
+      const entry = page.getByRole('link', { name: new RegExp(title) })
+      await expect(entry.getByRole('img', { name: '对方有更新' })).toBeVisible()
+      await entry.click()
+      if (kind === 'memories') {
+        await expect(page.getByRole('heading', { name: title })).toBeVisible()
+        await page.getByRole('link', { name: '返回', exact: true }).click()
+      } else {
+        await expect(page.getByLabel('标题', { exact: true })).toHaveValue(title)
+        await page.locator('main').getByRole('link', { name: '备忘录', exact: true }).click()
+      }
+      await expect(entry).toBeVisible()
+      await expect(entry.getByRole('img', { name: '对方有更新' })).toHaveCount(0)
+    }
+    await page.goto(origin + '/settings')
+    const card = page.getByRole('region', { name: '个人名片' })
+    await expect(card.getByLabel('恋爱开始日期')).toHaveCount(0)
+    await expect(card.getByText('尚未设置恋爱开始日期')).toBeVisible()
+    await card.getByRole('button', { name: '编辑个人名片' }).click()
+    await card.getByLabel('恋爱开始日期').fill(today())
+    await page.getByRole('button', { name: '保存日期' }).click()
+    await expect(page.getByText('已保存日期。')).toBeVisible()
+    await card.getByRole('button', { name: '取消' }).click()
+    await expect(card.getByLabel('恋爱开始日期')).toHaveCount(0)
+    await expect(card.getByText('我们已经相恋 1 天')).toBeVisible()
+    await page.getByRole('button', { name: '打开个人名片' }).click()
+    await expect(page.getByRole('dialog').getByText('second', { exact: true })).toBeVisible()
+    await expect(page.getByRole('dialog').getByText('我们已经相恋 1 天')).toBeVisible()
+    await expect(page.locator('.profile-popover')).toHaveCSS('background-image', /linear-gradient/)
+    await expect(page.locator('.account-settings')).toHaveCSS('background-image', /linear-gradient/)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '编辑个人名片' }).click()
+    await expect(card.getByText('+选择新头像')).toBeVisible()
+    await expect(card.getByLabel('选择新头像')).toHaveCSS('opacity', '0')
+    await page.getByLabel('用户名', { exact: true }).fill('renamed')
+    await page.getByRole('button', { name: '保存名片', exact: true }).click()
+    await expect(page.getByText('请输入当前密码。', { exact: true })).toBeVisible()
+    await page.getByLabel('当前密码').fill('incorrect')
+    await page.getByRole('button', { name: '保存名片', exact: true }).click()
+    await expect(page.getByText('当前密码不正确。', { exact: true })).toBeVisible()
     await page.getByLabel('当前密码').fill(password)
-    await page.getByRole('button', { name: '保存', exact: true }).click()
-    await expect(page.getByText('用户名已更新。')).toBeVisible()
+    await page.getByRole('button', { name: '保存名片', exact: true }).click()
+    await expect(page.getByText('名片已更新。')).toBeVisible()
     await page.reload()
     await expect(page.getByText('renamed', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: '修改密码' }).click()
+    await expect(card.getByText('我们已经相恋 1 天')).toBeVisible()
+    await page.getByRole('button', { name: '编辑个人名片' }).click()
     await page.getByLabel('当前密码').fill(password)
-    await page.getByLabel('新密码', { exact: true }).fill('New browser test password')
+    await page.getByLabel('新密码（选填）', { exact: true }).fill('New browser test password')
     await page.getByLabel('确认新密码').fill('New browser test password')
-    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await page.getByRole('button', { name: '保存名片', exact: true }).click()
     await expect(page.getByLabel('账号', { exact: true })).toBeVisible()
     await page.getByLabel('账号', { exact: true }).fill('renamed')
     await page.getByLabel('密码', { exact: true }).fill('New browser test password')

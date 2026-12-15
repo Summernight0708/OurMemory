@@ -7,7 +7,9 @@ import { useRoute } from 'vue-router'
 import { api } from '../api'
 import type { Memory, Tag } from '../types'
 import MemoryMasonry from '../components/MemoryMasonry.vue'
+import MemoryVideo from '../components/MemoryVideo.vue'
 import TagLabel from '../components/TagLabel.vue'
+import { updateRememberedReadStatus } from '../memories/listReturn'
 import { dateLabel, photoPreviewRatio, photoUrl, returnPath } from '../memories/presentation'
 import '../memories/memory.css'
 import '../memories/journal.css'
@@ -30,10 +32,11 @@ async function load() {
   try {
     const id = encodeURIComponent(String(route.params.id))
     const [record, availableTags] = await Promise.all([
-      api<Memory>(`/api/memories/${id}`, { signal: active.signal }),
+      api<Memory>(`/api/memories/${id}/open`, { method: 'POST', signal: active.signal }),
       api<Tag[]>('/api/tags', { signal: active.signal }),
     ])
     if (active.signal.aborted) return
+    updateRememberedReadStatus(record)
     memory.value = record
     tags.value = availableTags.filter(tag => record.tagIds.includes(tag.id))
   } catch (err) {
@@ -48,7 +51,7 @@ function openPhoto(event: MouseEvent, index: number) {
   const origin = event.currentTarget as HTMLElement
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
   const lightbox = new PhotoSwipe({
-    dataSource: memory.value.photos.map((photo, photoIndex) => ({
+    dataSource: memory.value.photos.filter(photo => photo.kind !== 'video').map((photo, photoIndex) => ({
       src: photoUrl(photo.id, 'view'), width: photo.width, height: photo.height,
       alt: `${memory.value?.title ?? '回忆'}的第 ${photoIndex + 1} 张照片`,
     })),
@@ -108,8 +111,9 @@ onBeforeUnmount(() => { request?.abort(); dismissGallery?.() })
       <p v-if="memory.body" class="memory-body">{{ memory.body }}</p>
       <section v-if="memory.photos.length" aria-label="回忆照片" class="memory-photos">
         <MemoryMasonry v-slot="{ item, index }" :items="memory.photos" photos>
-          <a class="memory-photo" :href="photoUrl(item.id, 'original')" :aria-label="`放大第 ${index + 1} 张照片`"
-            @click="openPhoto($event, index)">
+          <MemoryVideo v-if="item.kind === 'video'" :video="item" />
+          <a v-else class="memory-photo" :href="photoUrl(item.id, 'original')" :aria-label="`放大第 ${index + 1} 张照片`"
+            @click="openPhoto($event, memory.photos.slice(0, index).filter(photo => photo.kind !== 'video').length)">
             <img :src="photoUrl(item.id, 'view')" :width="item.width" :height="item.height"
               :style="{ aspectRatio: photoPreviewRatio(item) }" alt="" loading="lazy" decoding="async">
           </a>

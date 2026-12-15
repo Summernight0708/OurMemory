@@ -83,6 +83,7 @@ onUnmounted(() => {
           <Star :size="20" aria-hidden="true" />
         </button>
         <RouterLink class="memo-row-link" :to="`/memos/${encodeURIComponent(memo.id)}`">
+          <span v-if="memo.unread" class="unread-dot" role="img" aria-label="对方有更新"></span>
           <span class="memo-row-title">{{ memo.title }}</span>
           <time v-if="memo.dueDate" class="memo-row-date" :datetime="memo.dueDate">{{ memo.dueDate }}</time>
           <component :is="memo.visibility === 'private' ? LockKeyhole : Users" :size="16"

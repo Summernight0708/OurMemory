@@ -17,3 +17,10 @@ export function takeList(key: string) {
 export function invalidateRememberedList() {
   if (saved) saved.outdated = true
 }
+
+export function updateRememberedReadStatus(memory: Memory) {
+  const item = saved?.page.items.find(item => item.id === memory.id)
+  if (!item) return
+  if (item.version === memory.version) item.unread = memory.unread
+  else invalidateRememberedList()
+}

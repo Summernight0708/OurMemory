@@ -25,17 +25,43 @@ test('cover, calendar, empty filtered day, and shared settings', async ({ page, 
   await expect(page.getByText('这一天还没有留下回忆 ♡')).toBeVisible()
   await expect(page).toHaveURL(new RegExp('date=' + today()))
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+  const settings = await (await page.request.get('/api/settings')).json()
+  expect((await page.request.put('/api/settings', {
+    data: { ...settings, startDate: today() },
+    headers: { Origin: new URL(page.url()).origin },
+  })).ok()).toBeTruthy()
   await page.getByRole('navigation').getByRole('link', { name: '设置' }).click()
-  await page.getByLabel('恋爱开始日期').fill(today())
   await page.getByLabel('首页文案').fill('常常想念')
   await page.getByRole('button', { name: '保存设置' }).click()
   await expect(page.getByText('已保存设置。')).toBeVisible()
   await page.getByRole('link', { name: 'OurMemory' }).click()
-  await expect(page.getByRole('heading', { name: '我们已经在一起 1 天' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '我们已经在一起 1 天' })).toHaveCSS('font-family', /LXGW WenKai/)
+  await expect(page.getByRole('heading', { name: 'OurMemory' })).toBeVisible()
+  await expect(page.getByText('我们已经在一起 1 天')).toBeVisible()
+  await expect(page.getByText('我们已经在一起 1 天')).toHaveCSS('font-family', /LXGW WenKai/)
   await expect(page.getByText('常常想念')).toBeVisible()
   await expect(page.getByText('常常想念')).toHaveCSS('font-family', /Allura.*LXGW WenKai/)
   await expect(page.getByRole('link', { name: '进入我们的世界' })).not.toHaveCSS('font-family', /Allura|LXGW WenKai/)
+})
+
+test('the mobile wallpaper stays in place when the keyboard reduces the viewport', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'Mobile viewport behavior')
+  await page.goto('/memories/new')
+  const title = page.getByRole('textbox', { name: '标题' })
+  await expect(title).toBeVisible()
+  const wallpaper = () => page.locator('#app').evaluate(element => {
+    const { height, top, backgroundPosition, backgroundSize } = getComputedStyle(element, '::before')
+    return { height, top, backgroundPosition, backgroundSize }
+  })
+  const initial = await wallpaper()
+  const size = page.viewportSize()
+  await title.focus()
+  await page.setViewportSize({ width: size.width, height: size.height - 280 })
+  await expect.poll(wallpaper).toEqual(initial)
+  await page.setViewportSize(size)
+  await expect.poll(wallpaper).toEqual(initial)
+  await title.blur()
+  await page.setViewportSize({ width: size.height, height: size.width })
+  await expect.poll(async () => (await wallpaper()).height).toBe(size.width + 'px')
 })
 
 test('local settings can export a ZIP and restore it after automatic inspection', async ({ page }) => {
@@ -168,13 +194,16 @@ test('a memory can be created with a photo and opened full screen', async ({ pag
   await visibility.click()
   await expect(visibility).toHaveAttribute('aria-pressed', 'true')
   const image = (width, height) => sharp({ create: { width, height, channels: 3, background: '#efd4dd' } }).jpeg().toBuffer()
-  await page.locator('input[type=file]').setInputFiles([
+  const mediaInput = page.getByLabel('添加照片或视频', { exact: true })
+  await expect(mediaInput).toHaveAttribute('accept', /image\/.*video\/mp4/)
+  await mediaInput.setInputFiles([
     { name: 'tall.jpg', mimeType: 'image/jpeg', buffer: await image(80, 480) },
     { name: 'wide.jpg', mimeType: 'image/jpeg', buffer: await image(480, 80) },
     { name: 'regular.jpg', mimeType: 'image/jpeg', buffer: await image(80, 60) },
   ])
   const photos = page.locator('[data-editor-photo]')
   await expect(photos).toHaveCount(3)
+  await expect(page.locator('.editor-photos > :last-child').getByLabel('添加照片或视频')).toBeVisible()
   await expect(photos.first().locator('.photo-actions')).toHaveCSS('opacity', '0')
   if (info.project.name === 'mobile') {
     await photos.first().tap()
@@ -216,4 +245,29 @@ test('a memory can be created with a photo and opened full screen', async ({ pag
   await page.getByRole('navigation').getByRole('link', { name: '纪念日' }).click()
   const { date } = nextAnniversary('2024-02-29', today())
   await expect(page.locator(`time[datetime="${date}"]`)).toBeVisible()
+})
+
+test('memory video shows a poster until the play control is used', async ({ page }, info) => {
+  const video = { id: 'video-preview-fixture', kind: 'video', width: 320, height: 180 }
+  const memory = { id: 'video-memory', title: '视频预览', body: '', date: '2024-02-29',
+    createdAt: '2024-02-29T00:00:00Z', version: 1, visibility: 'shared', tagIds: [], photos: [video] }
+  await page.route(url => url.pathname === '/api/memories', route => route.fulfill({
+    json: { items: [memory], nextCursor: null },
+  }))
+  await page.route('**/api/memories/video-memory/open', route => route.fulfill({ json: memory }))
+  await page.route('**/api/photos/video-preview-fixture/stream', route => route.fulfill({ status: 404 }))
+  await page.goto('/memories')
+  if (info.project.name === 'mobile') {
+    await expect(page.locator('.masonry')).toHaveCSS('grid-template-columns', /^\S+ \S+$/)
+  }
+  const play = page.getByRole('button', { name: '播放视频' })
+  await expect(play.locator('img')).toHaveAttribute('src', '/api/photos/video-preview-fixture/thumb')
+  await expect(page.locator('video')).toHaveCount(0)
+  await play.click()
+  await expect(page.locator('video')).toHaveAttribute('src', '/api/photos/video-preview-fixture/stream')
+  await page.getByRole('button', { name: '关闭视频' }).click()
+  await expect(page.locator('video')).toHaveCount(0)
+  await page.getByRole('link', { name: /视频预览/ }).click()
+  await expect(play).toBeVisible()
+  await expect(page.locator('video')).toHaveCount(0)
 })

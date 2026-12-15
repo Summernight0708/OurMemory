@@ -3,6 +3,9 @@ import { randomInt } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
+export const schemaVersion = 2
+export const unreadTables = ['memories_unread', 'memos_unread']
+
 const schema = `
   CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id = 1), start_date TEXT, message TEXT NOT NULL, cover_id TEXT, version INTEGER NOT NULL);
   INSERT OR IGNORE INTO settings VALUES (1, NULL, '', NULL, 1);
@@ -21,6 +24,23 @@ const schema = `
   PRAGMA user_version = 1;
 `
 
+function migrate(db) {
+  const { user_version: version } = db.prepare('PRAGMA user_version').get()
+  if (version === schemaVersion) return
+  if (version !== 1) throw new Error('Unsupported database version')
+  db.exec(`
+    BEGIN IMMEDIATE;
+    CREATE TABLE IF NOT EXISTS draft_revisions (owner TEXT NOT NULL, kind TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY(owner, kind));
+    ${unreadTables.map(table => `CREATE TABLE ${table} (
+      record_id TEXT NOT NULL REFERENCES ${table.replace('_unread', '')}(id) ON DELETE CASCADE,
+      viewer TEXT NOT NULL CHECK(viewer IN ('a', 'b')),
+      PRIMARY KEY(record_id, viewer)
+    );`).join('\n')}
+    PRAGMA user_version = ${schemaVersion};
+    COMMIT;
+  `)
+}
+
 export function openStore(dataDir) {
   mkdirSync(dataDir, { recursive: true })
   const path = join(dataDir, 'our-memory.sqlite')
@@ -33,11 +53,8 @@ export function openStore(dataDir) {
     return db
   }
   let db = connect()
-  const version = db.prepare('PRAGMA user_version').get().user_version
-  if (version === 0) db.exec(schema)
-  else if (version === 1) {
-    db.exec('CREATE TABLE IF NOT EXISTS draft_revisions (owner TEXT NOT NULL, kind TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY(owner, kind))')
-  } else throw new Error('Unsupported database version')
+  if (db.prepare('PRAGMA user_version').get().user_version === 0) db.exec(schema)
+  migrate(db)
   let queue = Promise.resolve()
   const newEpoch = () => randomInt(1, 2 ** 32) * 2 ** 20
   let epoch = newEpoch()
@@ -61,10 +78,8 @@ export function openStore(dataDir) {
       installed = true
       db = connect()
       const result = db.prepare('PRAGMA quick_check').get()
-      if (!result || Object.values(result)[0] !== 'ok' || db.prepare('PRAGMA user_version').get().user_version !== 1) {
-        db.close()
-        throw new Error('数据库校验失败。')
-      }
+      if (!result || Object.values(result)[0] !== 'ok') throw new Error('数据库校验失败。')
+      migrate(db)
     } catch (error) {
       if (installed) {
         try { db.close() } catch {}

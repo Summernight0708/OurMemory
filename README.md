@@ -23,14 +23,14 @@ cd OurMemory
 
 ## Windows 上部署
 
-1. 在服务器笔记本和手机上加入同一个 EasyTier 网络。在笔记本的 EasyTier 配置中固定虚拟 IPv4（例如 `10.126.126.10/24`），手机继续自动获取地址。启动 EasyTier 后确认两台设备互通。
+1. 在服务器笔记本和手机上加入同一个 EasyTier 网络。在笔记本的 EasyTier 配置中固定虚拟 IPv4（例如 `10.77.0.10/24`），手机继续自动获取地址。启动 EasyTier 后确认两台设备互通。
 2. 启动 Docker Desktop，使用 Docker Engine 28 或更新版本。将 `.env.example` 复制为 `.env`，填写笔记本的 EasyTier IPv4，省略末尾的 `/24`。
-3. 在项目目录执行 `node scripts/create-credentials.mjs`。把两组账号名和密码哈希写入 `.env`，分别妥善保存生成的登录密码。A、B 对应原有两位使用者的数据归属。应用首次启动后将账号保存到数据卷内独立的 `accounts.sqlite`。两位使用者在「设置 → 账号安全」里修改自己的用户名和密码。内容备份与恢复不包含登录凭据。
+3. 在项目目录执行 `node scripts/create-credentials.mjs`。把两组账号名和密码哈希写入 `.env`，分别妥善保存生成的登录密码。A、B 对应原有两位使用者的数据归属。应用首次启动后将账号保存到数据卷内独立的 `accounts.sqlite`。两位使用者可在「设置」中点击个人名片上的铅笔，修改用户名、头像和密码，或设置恋爱开始日期。内容备份与恢复不包含登录凭据。
 4. 执行 `docker compose up -d --build`。Caddy 会在 EasyTier 虚拟 IPv4 的 443 端口提供 HTTPS。使用 `docker compose ps` 确认两个服务已运行。EasyTier 须先于站点启动，笔记本需保持运行和联网。
 5. 在项目目录执行 `docker compose cp https:/data/caddy/pki/authorities/local/root.crt ./ourmemory-root.crt`，导出本部署的根证书。通过可信方式把这一个公钥证书文件传给另一台设备。在 Windows 将它导入当前用户的「受信任的根证书颁发机构」。在 Android 通过系统「设置」搜索「安装 CA 证书」，选择该文件并按系统提示完成。具体菜单名称随系统版本和品牌变化。
 6. 在访问设备上打开笔记本的 HTTPS 地址。用两组账号分别登录，核对共享内容、私人回忆、照片和草稿的访问权限。手机可关闭 Wi-Fi 通过移动数据验收。
 
-用 `docker compose logs ourmemory https` 查看日志。重启 Windows 后，先启动 EasyTier，再启动 Docker Desktop。重启应用服务会让所有账号重新登录。Caddy 的根证书保存在独立 Docker 卷里，保留该卷可继续使用已安装的证书。
+用 `docker compose logs ourmemory https` 查看日志。重启 Windows 后，先启动 EasyTier，再启动 Docker Desktop。登录会话保存在服务端，可在重启后继续使用。Caddy 的根证书保存在独立 Docker 卷里，保留该卷可继续使用已安装的证书。
 
 如果回忆之前只保存在 `npm run dev` 的预览站，先从预览站导出完整备份，再在笔记本的正式版备份入口导入。导入会覆盖正式版现有数据，请先核对要保留的那一份。
 
@@ -44,6 +44,10 @@ cd OurMemory
 
 签名密钥位于 `data/android-signing`，密码文件由当前 Windows 账号保护。请保留签名材料以便后续覆盖更新。发布新 APK 时在 `android/AndroidManifest.xml` 递增 `versionCode`，继续使用原签名密钥。若正式站虚拟 IP 或根证书发生变化，需重新构建 APK。
 
+## 回忆和备忘录
+
+回忆支持照片和 MP4、MOV 视频。每段视频最多 100 MiB，部署容器使用 FFmpeg 生成播放文件和首帧。打开列表时，对方新建或更新的共享条目显示红点，打开条目后标为已读。
+
 ## 本机备份
 
 在服务器笔记本上打开网站「设置」，点击「显示本机导入与导出」。点击「导出备份」可下载完整 ZIP。「导入备份」会打开文件选择器，选择后自动检查。检查通过后须在弹窗确认覆盖。浏览器若要求访问本机的权限，仅在服务器笔记本上允许。也可在服务器笔记本直接打开 `http://127.0.0.1:4174`。ZIP 含双方私人内容与草稿，请在受控的本机位置保存。
@@ -51,6 +55,10 @@ cd OurMemory
 `npm run dev` 会在设置页直接显示本机导入与导出。预览入口操作当前的开发数据库。
 
 通用图标来自 [Lucide](https://lucide.dev/)，照片查看器来自 [PhotoSwipe](https://github.com/dimsemenov/PhotoSwipe)，弹窗交互使用 [Reka UI](https://github.com/unovue/reka-ui)。许可证随前端构建分发。
+
+## 更新日志
+
+[查看更新记录](update/)
 
 ## 许可证
 

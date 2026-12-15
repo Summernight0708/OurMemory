@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { backup, DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import yazl from 'yazl'
 import { openStore } from './store.mjs'
 import { createBackupApp } from './backup.mjs'
 
@@ -50,12 +52,16 @@ test('a verified backup restores full state only after one-time confirmation', a
   store.db.prepare('INSERT INTO photos VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?)').run(
     photoId, Buffer.from('original'), Buffer.from('thumbnail'), 'image/jpeg', 20, 10, 'a', '2026-12-10T00:00:00Z',
   )
+  store.db.exec(`INSERT INTO memories VALUES ('backup-memory', 'a', '{"title":"回忆","body":""}',
+    '2026-12-10', 'shared', '2026-12-10T00:00:00Z', '2026-12-10T00:00:00Z', 1);
+    INSERT INTO memories_unread VALUES ('backup-memory', 'b');`)
   const download = await app.inject({ method: 'POST', url: '/backup/download', headers })
   assert.equal(download.statusCode, 200, download.body)
   assert.equal(download.headers['content-type'], 'application/zip')
   assert.equal(download.rawPayload.length, Number(download.headers['content-length']))
   assert.match(download.headers['content-disposition'], /OurMemory_Backup_\d{4}-\d{2}-\d{2}\.zip/)
   store.db.prepare('DELETE FROM photos').run()
+  store.db.prepare('DELETE FROM memories_unread').run()
   const inspection = await app.inject({
     method: 'POST', url: '/backup/inspect', headers: { ...headers, 'content-type': 'application/zip' },
     payload: download.rawPayload,
@@ -68,6 +74,7 @@ test('a verified backup restores full state only after one-time confirmation', a
   assert.equal((await confirm({ token })).statusCode, 400)
   assert.equal((await confirm({ token, confirm: true })).statusCode, 200)
   assert.equal(Buffer.from(store.db.prepare('SELECT original FROM photos WHERE id = ?').get(photoId).original).toString(), 'original')
+  assert.equal(store.db.prepare('SELECT viewer FROM memories_unread WHERE record_id = ?').get('backup-memory').viewer, 'b')
   assert.equal((await confirm({ token, confirm: true })).statusCode, 409)
 })
 
@@ -82,6 +89,44 @@ test('a corrupt ZIP cannot change the active database', async (t) => {
   assert.equal(store.db.prepare('SELECT message FROM settings').get().message, 'keep me')
 })
 
+test('a previous backup can be restored without creating unread dots for old records', async (t) => {
+  const { app, store, dataDir } = await setup(t)
+  const path = join(dataDir, 'legacy.sqlite')
+  await backup(store.db, path)
+  const legacy = new DatabaseSync(path)
+  legacy.exec(`DROP TABLE memories_unread; DROP TABLE memos_unread; PRAGMA user_version = 1;
+    INSERT INTO memories VALUES ('old-memory', 'a', '{"title":"旧回忆","body":""}',
+      '2026-12-10', 'shared', '2026-12-10T00:00:00Z', '2026-12-10T00:00:00Z', 1);`)
+  legacy.close()
+  const files = {
+    'our-memory.sqlite': await readFile(path),
+    'README.txt': Buffer.from('OurMemory 完整备份'),
+  }
+  const zip = new yazl.ZipFile()
+  for (const [name, bytes] of Object.entries(files)) zip.addBuffer(bytes, name)
+  zip.addBuffer(Buffer.from(JSON.stringify({
+    format: 'OurMemory', version: 1, schemaVersion: 1, date: '2026-12-10',
+    memories: 1, photos: 0, memos: 0, drafts: 0,
+    files: Object.entries(files).map(([name, bytes]) => ({
+      name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
+    })),
+  })), 'manifest.json')
+  zip.end()
+  const chunks = []
+  for await (const chunk of zip.outputStream) chunks.push(chunk)
+  const check = await app.inject({
+    method: 'POST', url: '/backup/inspect', headers: { ...headers, 'content-type': 'application/zip' },
+    payload: Buffer.concat(chunks),
+  })
+  assert.equal(check.statusCode, 200, check.body)
+  const restored = await app.inject({
+    method: 'POST', url: '/backup/restore', headers, payload: { token: check.json().token, confirm: true },
+  })
+  assert.equal(restored.statusCode, 200, restored.body)
+  assert.equal(store.db.prepare('SELECT id FROM memories').get().id, 'old-memory')
+  assert.equal(store.db.prepare('SELECT count(*) AS count FROM memories_unread').get().count, 0)
+})
+
 test('an install failure rolls back to the database active at confirmation', async (t) => {
   const { app, store, dataDir } = await setup(t)
   const download = await app.inject({ method: 'POST', url: '/backup/download', headers })
@@ -94,7 +139,7 @@ test('an install failure rolls back to the database active at confirmation', asy
   const directory = (await readdir(dataDir)).find((name) => name.startsWith('.backup-restore-'))
   assert.ok(directory)
   const staged = new DatabaseSync(join(dataDir, directory, 'our-memory.sqlite'))
-  staged.exec('PRAGMA user_version = 2')
+  staged.exec('PRAGMA user_version = 99')
   staged.close()
   const result = await app.inject({
     method: 'POST', url: '/backup/restore', headers, payload: { token: checked.json().token, confirm: true },

@@ -2,16 +2,14 @@
 import { Settings } from '@lucide/vue'
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../api'
-import { daysBetween, today } from '../dates'
+import { relationshipDays } from '../dates'
 import type { SiteSettings } from '../types'
 import '@fontsource/allura/400.css'
 import '../memories/journal.css'
 
 const settings = ref<SiteSettings>()
 const error = ref('')
-const together = computed(() => settings.value?.startDate
-  ? Math.max(0, daysBetween(settings.value.startDate, today()) + 1)
-  : null)
+const together = computed(() => relationshipDays(settings.value?.startDate))
 
 async function load() {
   error.value = ''
@@ -27,8 +25,8 @@ onMounted(load)
     <div v-if="settings?.coverId" class="cover-photo">
       <img :src="`/api/photos/${settings.coverId}/view`" alt="我们的封面照片">
     </div>
-    <h1 v-if="together !== null" class="together">我们已经在一起 <strong>{{ together }}</strong> 天</h1>
-    <h1 v-else class="cover-wordmark">OurMemory</h1>
+    <h1 class="cover-wordmark">OurMemory</h1>
+    <p v-if="together !== null" class="together">我们已经在一起 <strong>{{ together }}</strong> 天</p>
     <p v-if="settings?.message" class="cover-message">{{ settings.message }}</p>
     <p v-if="error" role="alert"><span class="cover-feedback">{{ error }}</span> <button type="button" @click="load">重试</button></p>
     <RouterLink class="button" to="/calendar">进入我们的世界</RouterLink>
@@ -44,7 +42,8 @@ onMounted(load)
   line-height: 1;
   text-align: center;
 }
-.together { font-family: var(--journal-font); font-size: clamp(1.25rem, 6vw, 2.6rem); text-align: center; }
+.cover:has(.together) .cover-wordmark { margin-bottom: 8px; }
+.together { margin: 0 0 24px; font-family: var(--journal-font); font-size: clamp(1.25rem, 6vw, 2.6rem); text-align: center; }
 .together strong { color: var(--rose, #8d3f57); }
 .cover-message, .cover-feedback { font-family: "Allura", var(--journal-font); }
 .cover-message {

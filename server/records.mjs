@@ -3,7 +3,7 @@ import { addDays, nextAnniversary, today } from './dates.mjs'
 import { checkVersion as compareVersion, date, fail, memoInput, memoryInput, text } from './validation.mjs'
 
 const visible = "(visibility = 'shared' OR owner = ?)"
-const photoFields = 'id, width, height'
+const photoFields = 'id, width, height, mime'
 const pageSize = 24
 
 export function registerRecords(route, store, now) {
@@ -20,20 +20,43 @@ export function registerRecords(route, store, now) {
     return row
   }
 
-  function memory(row) {
-    const tagIds = all('SELECT tag_id FROM memory_tags JOIN tags ON tags.id = tag_id WHERE memory_id = ? ORDER BY fixed DESC, memory_tags.rowid', row.id)
-      .map(({ tag_id }) => tag_id)
-    const photos = all(`SELECT ${photoFields} FROM photos JOIN memory_photos ON photo_id = photos.id WHERE memory_id = ? ORDER BY position`, row.id)
-    return {
-      ...JSON.parse(row.payload), id: row.id, date: row.occurred, visibility: row.visibility,
-      tagIds, photos, createdAt: row.created_at, version: store.revision(row.version),
+  function unread(table, row, user) {
+    return row.visibility === 'shared' &&
+      Boolean(one(`SELECT 1 FROM ${table}_unread WHERE record_id = ? AND viewer = ?`, row.id, user))
+  }
+
+  function notifyPartner(table, row, user) {
+    if (row.visibility === 'shared') {
+      run(`INSERT OR IGNORE INTO ${table}_unread (record_id, viewer) VALUES (?, ?)`, row.id, user === 'a' ? 'b' : 'a')
+    } else {
+      run(`DELETE FROM ${table}_unread WHERE record_id = ?`, row.id)
     }
   }
 
-  function memo(row) {
+  function openRecord(table, get, serialize) {
+    route('POST', `/api/${table}/:id/open`, ({ params }, user) => store.transaction(() => {
+      const row = get(user, params.id)
+      run(`DELETE FROM ${table}_unread WHERE record_id = ? AND viewer = ?`, row.id, user)
+      return serialize(row, user)
+    }))
+  }
+
+  function memory(row, user) {
+    const tagIds = all('SELECT tag_id FROM memory_tags JOIN tags ON tags.id = tag_id WHERE memory_id = ? ORDER BY fixed DESC, memory_tags.rowid', row.id)
+      .map(({ tag_id }) => tag_id)
+    const photos = all(`SELECT ${photoFields} FROM photos JOIN memory_photos ON photo_id = photos.id WHERE memory_id = ? ORDER BY position`, row.id)
+      .map(({ mime, ...photo }) => mime === 'video/mp4' ? { ...photo, kind: 'video' } : photo)
+    return {
+      ...JSON.parse(row.payload), id: row.id, date: row.occurred, visibility: row.visibility,
+      tagIds, photos, createdAt: row.created_at, version: store.revision(row.version), unread: unread('memories', row, user),
+    }
+  }
+
+  function memo(row, user) {
     return {
       ...JSON.parse(row.payload), id: row.id, dueDate: row.due, starred: !!row.starred,
       visibility: row.visibility, createdAt: row.created_at, deletedAt: row.deleted_at, version: store.revision(row.version),
+      unread: !row.deleted_at && unread('memos', row, user),
     }
   }
 
@@ -103,7 +126,7 @@ export function registerRecords(route, store, now) {
     for (const row of rows) {
       const payload = JSON.parse(row.payload)
       if (term && ![payload.title, payload.body].some((value) => value.toLocaleLowerCase('zh-CN').includes(term))) continue
-      const item = memory(row)
+      const item = memory(row, user)
       if (selected.length && !item.tagIds.some((tag) => selected.includes(tag))) continue
       items.push(item)
       if (items.length > pageSize) break
@@ -114,7 +137,9 @@ export function registerRecords(route, store, now) {
     return { items, nextCursor: hasMore ? Buffer.from(JSON.stringify([last.createdAt, last.id])).toString('base64url') : null }
   })
 
-  route('GET', '/api/memories/:id', ({ params }, user) => memory(record('memories', user, params.id)))
+  const visibleMemory = (user, id) => record('memories', user, id)
+  route('GET', '/api/memories/:id', ({ params }, user) => memory(visibleMemory(user, params.id), user))
+  openRecord('memories', visibleMemory, memory)
   function saveMemory(request, user) {
     return store.transaction(() => {
       const input = memoryInput(request.body)
@@ -139,7 +164,9 @@ export function registerRecords(route, store, now) {
       input.tagIds.forEach((tagId) => run('INSERT INTO memory_tags VALUES (?, ?)', id, tagId))
       input.photoIds.forEach((photoId, index) => run('INSERT INTO memory_photos VALUES (?, ?, ?)', id, photoId, index))
       removed.forEach(({ photo_id }) => run('DELETE FROM photos WHERE id = ?', photo_id))
-      return memory(record('memories', user, id))
+      const saved = visibleMemory(user, id)
+      notifyPartner('memories', saved, user)
+      return memory(saved, user)
     })
   }
   route('POST', '/api/memories', saveMemory)
@@ -162,7 +189,7 @@ export function registerRecords(route, store, now) {
     const rows = all(`SELECT memories.* FROM memories JOIN memory_tags ON memories.id = memory_id
       WHERE ${visible} AND tag_id = 'anniversary'`, user)
     const current = day()
-    return rows.map((row) => ({ memory: memory(row), ...nextAnniversary(row.occurred, current) }))
+    return rows.map((row) => ({ memory: memory(row, user), ...nextAnniversary(row.occurred, current) }))
       .sort((a, b) => a.date.localeCompare(b.date) || a.memory.title.localeCompare(b.memory.title, 'zh-CN'))
   })
 
@@ -232,14 +259,16 @@ export function registerRecords(route, store, now) {
   }
 
   route('GET', '/api/memos', (_request, user) => all(`SELECT * FROM memos WHERE ${visible} AND deleted_at IS NULL
-    ORDER BY starred DESC, due IS NULL, due, created_at DESC, id DESC`, user).map(memo))
+    ORDER BY starred DESC, due IS NULL, due, created_at DESC, id DESC`, user).map(row => memo(row, user)))
   route('GET', '/api/memos/trash', (_request, user) => all(`SELECT * FROM memos WHERE ${visible} AND deleted_at IS NOT NULL
-    ORDER BY deleted_at DESC, id DESC`, user).map(memo))
-  route('GET', '/api/memos/:id', ({ params }, user) => {
-    const row = record('memos', user, params.id)
+    ORDER BY deleted_at DESC, id DESC`, user).map(row => memo(row, user)))
+  function activeMemo(user, id) {
+    const row = record('memos', user, id)
     if (row.deleted_at) fail(404, '这条备忘录在回收站。')
-    return memo(row)
-  })
+    return row
+  }
+  route('GET', '/api/memos/:id', ({ params }, user) => memo(activeMemo(user, params.id), user))
+  openRecord('memos', activeMemo, memo)
   route('POST', '/api/memos', ({ body }, user) => store.transaction(() => {
     const input = memoInput(body)
     checkMemoRetention(input.dueDate)
@@ -249,11 +278,12 @@ export function registerRecords(route, store, now) {
     run('INSERT INTO memos VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 1)', id, user,
       JSON.stringify({ title: input.title, body: input.body }), input.dueDate, input.visibility, Number(input.starred), time, time)
     sweepMemos()
-    return memo(record('memos', user, id))
+    const saved = record('memos', user, id)
+    notifyPartner('memos', saved, user)
+    return memo(saved, user)
   }))
-  route('PUT', '/api/memos/:id', ({ params, body }, user) => {
-    const row = record('memos', user, params.id)
-    if (row.deleted_at) fail(404, '这条备忘录在回收站。')
+  route('PUT', '/api/memos/:id', ({ params, body }, user) => store.transaction(() => {
+    const row = activeMemo(user, params.id)
     const input = memoInput(body)
     checkMemoRetention(input.dueDate)
     checkVersion(row.version, body.version)
@@ -261,8 +291,10 @@ export function registerRecords(route, store, now) {
     run('UPDATE memos SET payload = ?, due = ?, visibility = ?, owner = ?, starred = ?, updated_at = ?, version = version + 1 WHERE id = ?',
       JSON.stringify({ title: input.title, body: input.body }), input.dueDate, input.visibility, owner, Number(input.starred), timestamp(), row.id)
     sweepMemos()
-    return memo(record('memos', user, row.id))
-  })
+    const saved = record('memos', user, row.id)
+    notifyPartner('memos', saved, user)
+    return memo(saved, user)
+  }))
   route('DELETE', '/api/memos/:id', ({ params, query }, user) => {
     const row = record('memos', user, params.id)
     if (row.deleted_at) fail(404, '这条备忘录已在回收站。')
@@ -277,7 +309,7 @@ export function registerRecords(route, store, now) {
     const due = date(body?.dueDate, true)
     if (due && due < day()) fail(400, '请选择今天、未来日期，或清除截止日期。')
     run('UPDATE memos SET due = ?, deleted_at = NULL, updated_at = ?, version = version + 1 WHERE id = ?', due, timestamp(), row.id)
-    return memo(record('memos', user, row.id))
+    return memo(record('memos', user, row.id), user)
   })
   route('DELETE', '/api/memos/:id/permanent', ({ params, query }, user) => {
     const row = record('memos', user, params.id)

@@ -16,7 +16,7 @@
 .memo-star { color: #795625; }
 .memo-star[aria-pressed="true"] svg { fill: #ffcf47; }
 .memo-list { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
-.memo-row { display: flex; align-items: center; padding: 4px 6px; background: var(--paper); border: 1px solid #e9d2d7; border-radius: 8px; }
+.memo-row { position: relative; display: flex; align-items: center; padding: 4px 6px; background: var(--paper); border: 1px solid #e9d2d7; border-radius: 8px; }
 .memo-row[data-tone="later"] { background: #fff1f4cc; }
 .memo-row[data-tone="week"] { background: #fce6eccf; }
 .memo-row[data-tone="soon"] { background: #f7d5e0d6; }

@@ -6,7 +6,7 @@ COPY . .
 RUN npm run build && npm prune --omit=dev
 
 FROM node:24-trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends libheif-examples libheif-plugin-libde265 \
+RUN apt-get update && apt-get install -y --no-install-recommends libheif-examples libheif-plugin-libde265 ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/package.json ./

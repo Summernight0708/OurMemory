@@ -7,12 +7,14 @@ import { today } from './dates.mjs'
 import { registerMedia, uploadLimit } from './media.mjs'
 import { registerRecords } from './records.mjs'
 import { fail } from './validation.mjs'
+import { videoLimit, videoType } from './video.mjs'
 
 export function createApp({ store, authentication, origin, now = () => new Date(), dist, logger = false, apkPath }) {
   const app = Fastify({ logger, bodyLimit: 512 * 1024 })
   app.decorateRequest('ourMemoryUser', null)
 
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: uploadLimit }, (_req, buffer, done) => done(null, buffer))
+  app.addContentTypeParser(videoType, { parseAs: 'buffer', bodyLimit: videoLimit }, (_req, buffer, done) => done(null, buffer))
   app.addHook('onRequest', async (_req, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff')
     reply.header('Referrer-Policy', 'no-referrer')
@@ -43,6 +45,7 @@ export function createApp({ store, authentication, origin, now = () => new Date(
       },
       handler(request, reply) {
         return store.withMaintenance(() => {
+          if (options.preHandler && authentication.identify(request) !== request.ourMemoryUser) fail(401, '请先登录。')
           const currentTime = now()
           const currentDay = today(currentTime)
           const generation = store.revision(1)

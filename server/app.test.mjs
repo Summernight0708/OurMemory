@@ -57,6 +57,39 @@ test('requires a configured identity and accepts only same-origin browser writes
   assert.equal(response.statusCode, 403)
 })
 
+test('shared updates are unread only for the partner until they open the record', async (t) => {
+  const { request, A, B } = await setup(t)
+  const read = async (method, path, body, user) => {
+    const response = await request(method, path, body, user)
+    assert.equal(response.statusCode, 200, response.body)
+    return response.json()
+  }
+  for (const [collection, fields] of [
+    ['memories', { ...privateMemory, visibility: 'shared' }],
+    ['memos', sharedMemo],
+  ]) {
+    const base = '/api/' + collection
+    const created = await read('POST', base, { ...fields, version: 0 }, A)
+    const path = base + '/' + created.id
+    assert.equal(created.unread, false)
+    const listed = await read('GET', base, undefined, B)
+    assert.equal((listed.items ?? listed).find(item => item.id === created.id).unread, true)
+    assert.equal((await read('GET', path, undefined, B)).unread, true)
+    assert.equal((await read('POST', path + '/open', undefined, B)).unread, false)
+    assert.equal((await read('GET', path, undefined, B)).unread, false)
+
+    const changed = await read('PUT', path, { ...fields, body: '对方更新', version: created.version }, B)
+    assert.equal(changed.unread, false)
+    assert.equal((await read('GET', path, undefined, A)).unread, true)
+    await read('POST', path + '/open', undefined, A)
+    const sharedAgain = await read('PUT', path, { ...fields, body: '再次更新', version: changed.version }, B)
+    assert.equal((await read('GET', path, undefined, A)).unread, true)
+    const hidden = await read('PUT', path, { ...fields, visibility: 'private', version: sharedAgain.version }, B)
+    assert.equal(hidden.unread, false)
+    assert.equal((await request('POST', path + '/open', undefined, A)).statusCode, 404)
+  }
+})
+
 test('login protects credentials, revokes sessions, expires them and limits password attempts', async (t) => {
   const { login, request, time, A, B } = await setup(t)
   assert.equal((await login('a', passwords.a, {})).statusCode, 403)
@@ -66,13 +99,13 @@ test('login protects credentials, revokes sessions, expires them and limits pass
   assert.equal((await request('POST', '/api/auth/logout', undefined, A)).statusCode, 200)
   assert.equal((await request('GET', '/api/me', undefined, A)).statusCode, 401)
   assert.equal((await request('GET', '/api/me', undefined, B)).statusCode, 200)
-  time('2026-12-17T10:00:00Z')
+  time('2027-01-09T10:00:00Z')
   assert.equal((await request('GET', '/api/me', undefined, B)).statusCode, 401)
   for (let attempt = 0; attempt < 8; attempt++) {
     assert.equal((await login('a', 'incorrect')).statusCode, 401)
   }
   assert.equal((await login('a')).statusCode, 429)
-  time('2026-12-17T10:01:00Z')
+  time('2027-01-09T10:01:00Z')
   assert.equal((await login('a')).statusCode, 200)
 })
 
@@ -87,6 +120,31 @@ test('APK download is offered only when present and requires a session', async (
   const response = await request('GET', '/api/android/download')
   assert.equal(response.headers['content-type'], 'application/vnd.android.package-archive')
   assert.deepEqual(response.rawPayload, bytes)
+})
+
+test('persistent session opens the same profile after restart and avatar editing requires a password', async (t) => {
+  const { A, B, request, store, database } = await setup(t)
+  const now = () => new Date('2026-12-11T10:00:00Z')
+  const reopened = createApp({ store, origin, now, authentication: createAuthentication({
+    users, hashes: { a: firstHash, b: secondHash }, origin, now, database,
+  }) })
+  try {
+    assert.equal((await reopened.inject({ url: '/api/me', headers: A })).json().id, 'a')
+  } finally {
+    await reopened.close()
+  }
+  const image = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'pink' } }).png().toBuffer()
+  const update = (currentPassword) => request('PUT', '/api/auth/profile', {
+    currentPassword, username: 'profile name', avatar: image.toString('base64'),
+  })
+  assert.equal((await update('wrong password')).statusCode, 403)
+  const saved = await update(passwords.a)
+  assert.equal(saved.statusCode, 200)
+  assert.equal(saved.json().self.username, 'profile name')
+  const avatar = saved.json().self.avatar
+  assert.equal((await request('GET', avatar, undefined, {})).statusCode, 401)
+  assert.equal((await request('GET', avatar, undefined, B)).headers['content-type'], 'image/webp')
+  assert.equal((await request('GET', '/api/auth/profile', undefined, B)).json().partner.username, 'profile name')
 })
 
 test('account settings preserve identity, persist credentials, and revoke only the changed account', async (t) => {

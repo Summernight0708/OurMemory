@@ -33,9 +33,9 @@ const saving = ref(false)
 let timer: number | undefined
 let inFlight: Promise<'saved' | 'archived' | 'failed'> | undefined
 
-async function fetchRecord() {
+async function fetchRecord(open = false) {
   if (isNew.value) return (await api<Draft<MemoInput> | null>(path.value)) ?? { data: memoInput(), version: 0 }
-  const memo = await api<Memo>(path.value)
+  const memo = open ? await api<Memo>(path.value + '/open', { method: 'POST' }) : await api<Memo>(path.value)
   return { data: memoInput(memo), version: memo.version }
 }
 
@@ -45,7 +45,7 @@ async function load() {
   saveError.value = ''
   conflict.value = false
   try {
-    const record = await fetchRecord()
+    const record = await fetchRecord(true)
     saved.value = memoInput(record.data)
     form.value = memoInput(record.data)
     version.value = record.version

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, GripVertical, ImagePlus, Trash2, UserRound, UsersRound, X } from '@lucide/vue'
+import { ArrowLeft, GripVertical, Play, Plus, Trash2, UserRound, UsersRound, X } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { api, ApiError, json } from '../api'
@@ -207,25 +207,33 @@ async function upload(event: Event) {
   const input = event.target as HTMLInputElement
   if (!input.files?.length) return
   const files = Array.from(input.files)
-  input.value = ''
   uploading.value = true
   const failures: string[] = []
   uploadError.value = ''
   try {
     for (const file of files) {
       if (form.value.photoIds.length >= 30) {
-        failures.push('每条回忆最多添加 30 张照片。')
+        failures.push('每条回忆最多添加 30 个照片或视频。')
         break
       }
       try {
-        const image = await api<Photo>('/api/photos', {
-          method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+        const video = file.type.startsWith('video/') || /\.(mp4|mov)$/i.test(file.name)
+        if (video && file.size > 100 * 1024 ** 2) throw new Error('单个视频不能超过 100 MiB。')
+        if (!video && file.size > 25 * 1024 ** 2) throw new Error('单张照片不能超过 25 MiB。')
+        const bytes = await file.arrayBuffer().catch(() => null)
+        if (!bytes?.byteLength) throw new Error('无法读取此文件，请先将它保存到设备，再重新选择。')
+        const image = await api<Photo>(video ? '/api/videos' : '/api/photos', {
+          method: 'POST', headers: { 'Content-Type': video ? 'application/x-ourmemory-video' : 'application/octet-stream' }, body: bytes,
         })
         photoMetadata.value[image.id] = image
         form.value.photoIds.push(image.id)
-      } catch (err) { failures.push(`${file.name}：${(err as Error).message}`) }
+      } catch (err) {
+        const message = err instanceof TypeError ? '上传连接中断或文件无法读取，请重新选择后再试。' : (err as Error).message
+        failures.push(`${file.name}：${message}`)
+      }
     }
   } finally {
+    input.value = ''
     uploading.value = false
     uploadError.value = failures.join(' ')
   }
@@ -380,17 +388,18 @@ onBeforeUnmount(() => {
             @reload="reloadTags" @changed="synchronizeTagChange" @finished="finishTagChange" />
         </section>
         <textarea v-model="form.body" class="editor-body" aria-label="正文" placeholder="正文" rows="5" maxlength="50000"></textarea>
-        <section aria-label="照片">
-          <p class="field-title">照片</p>
+        <section aria-label="照片和视频">
+          <p class="field-title">照片和视频</p>
           <p v-if="orderedPhotos.length > 1" id="editor-reorder-help" class="editor-visually-hidden">使用方向键调整照片顺序。</p>
           <p class="editor-visually-hidden" role="status">{{ reorderStatus }}</p>
-          <div v-if="orderedPhotos.length" class="editor-photos">
+          <div class="editor-photos">
             <div v-for="(photo, index) in orderedPhotos" :key="photo.id" class="editor-photo"
               :data-editor-photo="photo.id"
               :class="{ 'drag-over': dragOver === photo.id && dragFrom !== photo.id, 'touch-actions-visible': touchActions === photo.id }"
               @pointerup="revealPhotoActions($event, photo.id)" @dragover="hoverPhoto($event, photo.id)" @drop.prevent="dropPhoto(photo.id)">
               <img :src="photoUrl(photo.id)" alt="" :width="'width' in photo ? photo.width : undefined"
                 :height="'height' in photo ? photo.height : undefined" loading="lazy" draggable="false">
+              <Play v-if="'kind' in photo && photo.kind === 'video'" class="editor-video-mark" :size="20" fill="currentColor" aria-hidden="true" />
               <div class="photo-actions">
                 <button v-if="orderedPhotos.length > 1" type="button" class="photo-action drag-handle" draggable="true"
                   :aria-label="`移动第 ${index + 1} 张照片`" aria-describedby="editor-reorder-help"
@@ -403,11 +412,14 @@ onBeforeUnmount(() => {
               </div>
               <span v-if="index === 0" class="cover-ribbon">封面</span>
             </div>
+            <label v-if="form.photoIds.length < 30" class="add-media" :class="{ 'is-uploading': uploading }">
+              <Plus :size="28" aria-hidden="true" />
+              <input type="file" aria-label="添加照片或视频"
+                accept="image/*,video/mp4,video/quicktime,.heic,.heif,.mp4,.mov" multiple
+                :disabled="uploading" @change="upload">
+            </label>
           </div>
-          <label class="memory-action upload-label">
-            <ImagePlus :size="18" />{{ uploading ? '正在上传…' : '添加照片' }}
-            <input type="file" accept="image/*,.heic,.heif" multiple :disabled="uploading || form.photoIds.length >= 30" @change="upload">
-          </label>
+          <p v-if="uploading" role="status" class="memory-muted">正在上传或处理…</p>
           <p v-if="uploadError" role="alert" class="memory-error">{{ uploadError }}</p>
         </section>
       </fieldset>
@@ -490,6 +502,7 @@ onBeforeUnmount(() => {
 .editor-photo { position: relative; min-width: 0; aspect-ratio: 4 / 3; min-height: 112px; border-radius: 8px; overflow: hidden; }
 .editor-photo.drag-over { outline: 2px solid #9e4661; outline-offset: 2px; }
 .editor-photo img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.editor-video-mark { position: absolute; bottom: 8px; left: 8px; color: white; filter: drop-shadow(0 1px 3px #492e37); pointer-events: none; }
 .photo-actions {
   position: absolute; top: 5px; right: 5px; display: grid; gap: 4px;
   opacity: 0; pointer-events: none; transition: opacity 130ms ease;
@@ -530,9 +543,14 @@ onBeforeUnmount(() => {
 }
 .editor-photo:has(:focus-visible) .photo-actions,
 .editor-photo.touch-actions-visible .photo-actions { opacity: 1; pointer-events: auto; }
-.upload-label { position: relative; cursor: pointer; margin-left: -7px; }
-.upload-label:focus-within { outline: 2px solid #9e4661; outline-offset: 2px; }
-.upload-label input { position: absolute; width: 100%; height: 100%; opacity: 0; inset: 0; cursor: pointer; }
+.add-media {
+  position: relative; display: grid; place-items: center; box-sizing: border-box;
+  min-height: 112px; aspect-ratio: 4 / 3; border: 1px dashed #cbaeb8; border-radius: 8px;
+  color: var(--rose); background: #fffaf78c;
+}
+.add-media:focus-within { outline: 2px solid #9e4661; outline-offset: 2px; }
+.add-media input { position: absolute; width: 100%; height: 100%; opacity: 0; inset: 0; cursor: pointer; }
+.add-media.is-uploading { opacity: .55; }
 .editor-footer { display: flex; justify-content: flex-end; margin-top: 18px; }
 .memory-submit:disabled { opacity: .65; }
 </style>

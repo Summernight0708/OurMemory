@@ -3,11 +3,10 @@ import { Upload } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, json } from '../api'
 import AccountSettings from '../components/AccountSettings.vue'
-import { today } from '../dates'
 import type { Photo, SiteSettings } from '../types'
 
 defineProps<{ canLogout?: boolean }>()
-const emit = defineEmits<{ logout: [] }>()
+const emit = defineEmits<{ logout: []; 'profile-changed': [] }>()
 const apkAvailable = ref(false)
 const logoutBusy = ref(false)
 const logoutError = ref('')
@@ -30,7 +29,6 @@ const file = ref<HTMLInputElement>()
 const error = ref('')
 const status = ref('')
 const busy = ref(false)
-const editingDateWithKeys = ref(false)
 const backupOrigin = import.meta.env.DEV ? import.meta.env.VITE_DEV_BACKUP_URL : 'http://127.0.0.1:4174'
 const backupFrame = ref<HTMLIFrameElement>()
 const backupDialog = ref<HTMLDialogElement>()
@@ -59,6 +57,7 @@ function handleBackupMessage(event: MessageEvent) {
     clearTimeout(backupTimer)
   } else if (message?.type === 'ourmemory-backup-restored') {
     void load()
+    emit('profile-changed')
   } else if (message?.type === 'ourmemory-backup-prompt' && typeof message.message === 'string' &&
     (message.kind === 'restore' || message.kind === 'notice')) {
     void showBackupPrompt({ kind: message.kind, message: message.message })
@@ -116,9 +115,15 @@ async function save() {
   try {
     settings.value = await api<SiteSettings>('/api/settings', json('PUT', { ...settings.value, startDate: settings.value.startDate || null }))
     status.value = '已保存设置。'
+    emit('profile-changed')
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '保存设置失败。'
   } finally { busy.value = false }
+}
+
+function syncDate(saved: SiteSettings) {
+  if (settings.value) settings.value = { ...settings.value, startDate: saved.startDate, version: saved.version }
+  emit('profile-changed')
 }
 onMounted(() => {
   window.addEventListener('message', handleBackupMessage)
@@ -149,7 +154,7 @@ onBeforeUnmount(() => {
     <p v-if="error" role="alert">{{ error }}</p>
     <button v-if="!settings && error" type="button" @click="load">重试</button>
     <p v-else-if="!settings" role="status">正在读取设置…</p>
-    <form v-if="settings" class="settings-form" @submit.prevent="save">
+    <form v-if="settings" id="site-settings-form" class="settings-form" @submit.prevent="save">
       <fieldset :disabled="busy">
         <legend>封面</legend>
         <img v-if="coverUrl" class="settings-photo" :src="coverUrl" alt="当前封面照片">
@@ -158,11 +163,6 @@ onBeforeUnmount(() => {
           <button type="button" class="secondary-action" @click="file?.click()"><Upload :size="16" />{{ coverUrl ? '更换封面' : '上传封面' }}</button>
           <button v-if="coverUrl" type="button" class="secondary-action" @click="settings.coverId = null">移除封面</button>
         </div>
-        <label for="relationship-start">恋爱开始日期</label>
-        <input id="relationship-start" v-model="settings.startDate" type="date" :max="today()"
-          :class="{ 'date-unset': !settings.startDate && !editingDateWithKeys }"
-          @keydown="event => { if (/^(\d|ArrowUp|ArrowDown)$/.test(event.key)) editingDateWithKeys = true }"
-          @blur="editingDateWithKeys = false">
         <label for="cover-message">首页文案</label>
         <textarea id="cover-message" v-model="settings.message" rows="3" maxlength="280"></textarea>
         <div class="settings-actions">
@@ -174,7 +174,8 @@ onBeforeUnmount(() => {
     <a v-if="apkAvailable" class="secondary-action android-download" href="/api/android/download" download="OurMemory.apk">
       下载安卓 App
     </a>
-    <AccountSettings v-if="canLogout" @password-changed="emit('logout')">
+    <AccountSettings :enabled="canLogout" :start-date="settings?.startDate"
+      @date-saved="syncDate" @password-changed="emit('logout')" @updated="emit('profile-changed')">
       <button class="secondary-action" type="button" :disabled="logoutBusy" @click="logout">退出登录</button>
       <span v-if="logoutError" role="alert">{{ logoutError }}</span>
     </AccountSettings>
@@ -199,11 +200,10 @@ onBeforeUnmount(() => {
 fieldset { border: 1px solid #e7d4d7; border-radius: 8px; margin: 0; padding: 16px; background: var(--paper); }
 legend { padding: 0 6px; font-weight: 700; }
 label { display: block; margin: 16px 0 5px; }
-input[type="date"], textarea {
+textarea {
   max-width: 100%; font: inherit; color: inherit; border: 1px solid #cbaeb8;
   border-radius: 6px; padding: 8px; background: #fffaf7;
 }
-.date-unset::-webkit-datetime-edit { opacity: 0; }
 textarea { width: 100%; resize: vertical; }
 .settings-photo { display: block; max-width: min(100%, 320px); max-height: 240px; border-radius: 6px; }
 .settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }

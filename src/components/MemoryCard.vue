@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import type { Memory, Tag } from '../types'
 import { dateLabel, photoPreviewRatio, photoUrl } from '../memories/presentation'
 import TagLabel from './TagLabel.vue'
+import MemoryVideo from './MemoryVideo.vue'
 import '../memories/journal.css'
 
 const props = defineProps<{ memory: Memory; tags: Tag[]; from: string }>()
@@ -18,9 +19,11 @@ const decoration = computed(() => {
 </script>
 
 <template>
-  <RouterLink class="memory-card" :style="firstPhoto ? undefined : { backgroundColor: decoration.background }"
-    :to="{ path: `/memories/${memory.id}`, query: { from } }">
-    <img v-if="firstPhoto" :src="photoUrl(firstPhoto.id)" alt="" :style="{ aspectRatio: photoPreviewRatio(firstPhoto) }" :width="firstPhoto.width"
+  <div class="memory-card" :style="firstPhoto ? undefined : { backgroundColor: decoration.background }">
+    <MemoryVideo v-if="firstPhoto?.kind === 'video'" :video="firstPhoto" />
+    <RouterLink class="card-link" :to="{ path: `/memories/${memory.id}`, query: { from } }">
+    <span v-if="memory.unread" class="unread-dot" role="img" aria-label="对方有更新"></span>
+    <img v-if="firstPhoto && firstPhoto.kind !== 'video'" :src="photoUrl(firstPhoto.id)" alt="" :style="{ aspectRatio: photoPreviewRatio(firstPhoto) }" :width="firstPhoto.width"
       :height="firstPhoto.height" loading="lazy" decoding="async">
     <div class="card-text">
       <component :is="decoration.icon" v-if="!firstPhoto" class="card-decoration" :size="21" aria-hidden="true" />
@@ -31,11 +34,14 @@ const decoration = computed(() => {
         <TagLabel v-for="tag in tags" :key="tag.id" :tag="tag" />
       </div>
     </div>
-  </RouterLink>
+    </RouterLink>
+  </div>
 </template>
 
 <style scoped>
-.memory-card { display: block; background: var(--paper); border: 1px solid #e7d4d7; border-radius: 9px; overflow: hidden; text-decoration: none; transition: transform 180ms ease, box-shadow 180ms ease; }
+.memory-card { position: relative; display: block; background: var(--paper); border: 1px solid #e7d4d7; border-radius: 9px; overflow: hidden; text-decoration: none; transition: transform 180ms ease, box-shadow 180ms ease; }
+.card-link { display: block; text-decoration: none; }
+.card-link:focus-visible { outline-offset: -3px; }
 .memory-card img { display: block; width: 100%; height: auto; object-fit: cover; object-position: center; background: #f3e4e3; }
 .card-text { position: relative; padding: 14px 16px; overflow-wrap: anywhere; }
 .card-decoration { position: absolute; inset: 14px 13px auto auto; color: #aa5d77; opacity: .75; }
